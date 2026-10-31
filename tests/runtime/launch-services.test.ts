@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { mkdtemp, realpath, rm, symlink, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import {
   descendsFrom,
   cachedTmux,
@@ -13,6 +15,7 @@ import {
   knownFolder,
   matchCodexByFolderTime,
   parseVersion,
+  worktreeOfShownProject,
 } from '../../src/runtime/launch-services.js';
 import type { LaunchRecord } from '../../src/runtime/session-launcher.js';
 import type { OpenSessionCandidate } from '../../src/core/session-catalog.js';
@@ -724,4 +727,86 @@ it("leaves the application's open tabs out of a folder's saved sessions", async 
     services.claudeMove.close();
     await rm(f, { recursive: true, force: true });
   }
+});
+
+describe('worktrees of a shown project', () => {
+  const run = promisify(execFile);
+  async function repo(root: string, name: string) {
+    const dir = join(root, name);
+    await mkdir(dir);
+    await run('git', ['-C', dir, 'init', '-q', '-b', 'main']);
+    await run('git', ['-C', dir, 'config', 'user.email', 't@t']);
+    await run('git', ['-C', dir, 'config', 'user.name', 't']);
+    await run('git', ['-C', dir, 'commit', '-q', '--allow-empty', '-m', 'init']);
+    return dir;
+  }
+  it('launches in a worktree Git lists for a connected project, even one Gloss did not create', async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'gloss-wt-known-')));
+    try {
+      const main = await repo(root, 'main');
+      const worktree = join(main, '.claude', 'worktrees', 'agent-made');
+      await run('git', ['-C', main, 'worktree', 'add', '-q', '-b', 'agent-made', worktree]);
+      const stranger = await repo(root, 'stranger');
+      expect(await worktreeOfShownProject(worktree, [join(main, '.git'), '/plain/project'])).toBe(
+        true,
+      );
+      expect(await worktreeOfShownProject(main, [join(main, '.git')])).toBe(true);
+      expect(await worktreeOfShownProject(stranger, [join(main, '.git')])).toBe(false);
+      expect(await worktreeOfShownProject(worktree, [])).toBe(false);
+      expect(await worktreeOfShownProject(join(root, 'missing'), [join(main, '.git')])).toBe(false);
+      // Wired through the launcher: only the main checkout is connected; its worktree launches, a foreign repo does not.
+      const launches: LaunchRecord[] = [];
+      const services = createLaunchServices({
+        store: {
+          listSessions: () => [],
+          listConnectedFolders: () => [{ path: main, projectKey: join(main, '.git') }],
+          listLaunches: () => launches,
+          putLaunch: (r: LaunchRecord) => {
+            const i = launches.findIndex((l) => l.id === r.id);
+            if (i >= 0) launches[i] = r;
+            else launches.push(r);
+          },
+          readLaunchSettings: () => ({
+            extraArgs: { claude: [], codex: [] },
+            popup: 'auto',
+            terminalView: 'popup',
+          }),
+          writeLaunchSettings() {},
+          deleteLaunch() {},
+        } as any,
+        codex: { discoverOpen: async () => ({ candidates: [], complete: true }) } as any,
+        application: () => ({ catalog: { refresh() {}, snapshot: () => ({ entries: [] }) } }),
+        tmux: async () =>
+          ({
+            executable: '/t',
+            socket: '/s',
+            newSession: async () => ({ panePid: 77 }),
+            listSessions: async () => [],
+            hasSession: async () => false,
+            capturePane: async () => '',
+            sendKeys: async () => {},
+            resizeWindow: async () => {},
+            killSession: async () => {},
+            attachArgv: () => [],
+          }) as any,
+      });
+      try {
+        await expect(
+          services.launcher.launch({ agent: 'codex', folder: stranger }),
+        ).rejects.toThrow('Choose a project folder');
+        expect(
+          await services.launcher.launch({ agent: 'codex', folder: worktree }).then(
+            (r) => r.folder,
+            (e: Error) => e.message,
+          ),
+        ).toMatch(new RegExp(`^(?:${worktree}|codex executable unavailable)$`));
+      } finally {
+        services.launcher.close();
+        services.attention.close();
+        services.terminals.close();
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

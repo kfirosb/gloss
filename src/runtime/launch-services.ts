@@ -29,6 +29,7 @@ import {
   type Tmux,
 } from './tmux.js';
 import { insideFolderReal } from './worktrees.js';
+import { readProjectMetadata } from './project-metadata.js';
 import type { GlossTerminal } from '../agents/claude/tmux-delivery.js';
 
 const MAX_ANCESTRY = 16;
@@ -242,10 +243,28 @@ export async function knownFolder(
   return false;
 }
 
+/**
+ * A Git worktree of a project the sidebar shows launches like the project's own folders, whoever created it: Gloss lists
+ * every worktree Git reports for a project, and agents (Claude's EnterWorktree, Codex) add worktrees Gloss never approved.
+ * `projectKeys` are the keys of shown projects (a Git common dir, or a plain folder); the folder's own key must be one.
+ */
+export async function worktreeOfShownProject(
+  folder: string,
+  projectKeys: Iterable<string | undefined>,
+  runner: ProcessRunner = runProcess,
+): Promise<boolean> {
+  const keys = new Set([...projectKeys].filter((k): k is string => typeof k === 'string'));
+  if (!keys.size) return false;
+  const meta = await readProjectMetadata(folder, runner);
+  return meta.available && meta.worktreePath !== undefined && keys.has(meta.projectKey ?? '');
+}
+
 export function createLaunchServices(options: {
   store: LaunchStore &
     Pick<SessionStore, 'listSessions'> &
-    Partial<HiddenSessionStore> & { listConnectedFolders?(): { path: string }[] } & {
+    Partial<HiddenSessionStore> & {
+      listConnectedFolders?(): { path: string; projectKey: string }[];
+    } & {
       writeLanguageOverride?(id: string, override: LanguageOverride | null): void;
     };
   codex: AgentAdapter;
@@ -256,7 +275,13 @@ export function createLaunchServices(options: {
     catalog?: {
       refresh(): void;
       snapshot?(): {
-        entries: { target: Target; worktreePath?: string; launchId?: string; sessionId?: string }[];
+        entries: {
+          target: Target;
+          projectKey?: string;
+          worktreePath?: string;
+          launchId?: string;
+          sessionId?: string;
+        }[];
       };
       entryFor?(sessionId: string): { open: boolean } | undefined;
     };
@@ -267,18 +292,26 @@ export function createLaunchServices(options: {
   const tmux = options.tmux ?? cachedTmux();
   const runner = options.runner ?? runProcess;
   const live = () => options.application();
-  // One folder check for launching in a folder and for listing its past sessions.
-  const launchFolderKnown = (folder: string) =>
-    knownFolder(folder, [
-      ...(options.store.listConnectedFolders?.().map((f) => f.path) ?? []),
-      ...options.store
-        .listSessions()
-        .flatMap((r) => [r.target.projectId, r.worktreePath, r.canonicalRoot]),
-      ...(live().catalog?.snapshot?.().entries ?? []).flatMap((e) => [
-        e.worktreePath,
-        e.target.projectId,
-      ]),
-    ]);
+  // One folder check for launching in a folder and for listing its past sessions: the folder itself is known, or it is a
+  // worktree of a project the sidebar shows (connected, or holding a stored or live session).
+  const launchFolderKnown = async (folder: string) => {
+    const connected = options.store.listConnectedFolders?.() ?? [];
+    const sessions = options.store.listSessions();
+    const entries = live().catalog?.snapshot?.().entries ?? [];
+    if (
+      await knownFolder(folder, [
+        ...connected.map((f) => f.path),
+        ...sessions.flatMap((r) => [r.target.projectId, r.worktreePath, r.canonicalRoot]),
+        ...entries.flatMap((e) => [e.worktreePath, e.target.projectId]),
+      ])
+    )
+      return true;
+    return worktreeOfShownProject(
+      folder,
+      [...connected, ...sessions, ...entries].map((item) => item.projectKey),
+      runner,
+    );
+  };
   const launcher = createSessionLauncher({
     shell: defaultShell(),
     tmux,
