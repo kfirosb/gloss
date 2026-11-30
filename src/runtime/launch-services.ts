@@ -7,7 +7,6 @@ import type { LanguageOverride } from '../core/language-settings.js';
 import type { HiddenSessionStore, SessionStore } from '../core/session-contracts.js';
 import { createAttentionMonitor } from './attention-monitor.js';
 import { createQuestionRelay } from './question-relay.js';
-import { createClaudeExecutable } from './claude-config.js';
 import { collectProcess, runProcess, type ProcessRunner } from './process-runner.js';
 import type { OpenSessionCandidate } from '../core/session-catalog.js';
 import {
@@ -318,7 +317,8 @@ export function createLaunchServices(options: {
     store: options.store,
     sessions: { register: (...args) => live().sessions!.register(...args) },
     panels: () => options.store.listSessions(),
-    claudeExecutable: createClaudeExecutable(),
+    // Not the channel-capable lookup: a launch passes no channel option, so a Claude that refuses it still opens.
+    claudeExecutable: () => findOnPath('claude'),
     async findCodex(launch, signal): Promise<Target | undefined> {
       // A cached probe from before the launch cannot contain its thread.
       const scan = await options.codex.discoverOpen?.(signal, { fresh: true });

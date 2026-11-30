@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { mkdtemp, realpath, rm, symlink, mkdir } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, symlink, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -20,6 +20,9 @@ import {
 import type { LaunchRecord } from '../../src/runtime/session-launcher.js';
 import type { OpenSessionCandidate } from '../../src/core/session-catalog.js';
 import type { ProcessRunner } from '../../src/runtime/process-runner.js';
+import type { AgentAdapter } from '../../src/core/contracts.js';
+import { defaultLaunchSettings } from '../../src/core/launch-settings.js';
+import type { Tmux } from '../../src/runtime/tmux.js';
 
 const ps = (parents: Record<number, number>, calls: string[][] = []): ProcessRunner =>
   async function* (exe, args) {
@@ -809,4 +812,58 @@ describe('worktrees of a shown project', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+});
+
+it('opens Claude sessions when the installed Claude refuses development channels', async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'launch-no-channels-')));
+  const bin = join(root, 'bin');
+  const project = join(root, 'project');
+  await mkdir(bin);
+  await mkdir(project);
+  // A Claude that rejects the channel option, as a version or wrapper without that capability does.
+  await writeFile(
+    join(bin, 'claude'),
+    '#!/bin/sh\nfor arg; do\n  [ "$arg" = --dangerously-load-development-channels ] && exit 1\ndone\necho "2.1.332 (Claude Code)"\n',
+    { mode: 0o755 },
+  );
+  vi.stubEnv('HOME', root);
+  vi.stubEnv('PATH', bin);
+  const idleTmux: Partial<Tmux> = {
+    listSessions: async () => [],
+    hasSession: async () => false,
+  };
+  const services = createLaunchServices({
+    store: {
+      listSessions: () => [],
+      listLaunches: () => [],
+      putLaunch() {},
+      deleteLaunch() {},
+      readLaunchSettings: defaultLaunchSettings,
+      writeLaunchSettings() {},
+    },
+    codex: {} as AgentAdapter,
+    application: () => ({}),
+    // Preparing a resume only asks which launches still run.
+    tmux: async () => idleTmux as Tmux,
+    runner: ps({}),
+  });
+  try {
+    services.approveFolder(project);
+    const prepared = await services.launcher.prepareResume({
+      agent: 'claude',
+      sessionRef: '11111111-1111-4111-8111-111111111111',
+      folder: project,
+    });
+    expect(prepared.argv).toEqual([
+      join(bin, 'claude'),
+      '--resume',
+      '11111111-1111-4111-8111-111111111111',
+    ]);
+  } finally {
+    services.launcher.close();
+    services.attention.close();
+    services.terminals.close();
+    vi.unstubAllEnvs();
+    await rm(root, { recursive: true, force: true });
+  }
 });
