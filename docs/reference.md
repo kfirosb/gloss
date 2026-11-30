@@ -6,6 +6,8 @@ This is the detailed behaviour reference. The short public introduction is the r
 
 Future updates follow the [Mac release protocol](mac-release-protocol.md).
 
+Version 0.25.3 opens Claude sessions on machines whose Claude refuses development channels. Before starting any Claude session (a new one, a reopened saved one, or Move to Gloss) Gloss ran `claude --dangerously-load-development-channels … --version` and stopped with "Installed Claude did not accept the experimental development-channel capability probe" when that failed, as it does on some work computers, although such a session never uses a channel: Gloss types into its terminal. Sessions opened from Gloss now only need `claude` to be installed. The check still applies to "Connect this session to Gloss", which does use a channel; there, Move to Gloss is the alternative. It also includes 0.25.2, which was built but not published:
+
 Version 0.25.2 opens sessions in worktrees that an agent created. A worktree added by Claude Code's EnterWorktree or by Codex appeared in the sidebar but New session and Saved sessions answered "Choose a project folder"; both now accept any Git worktree of a project the sidebar shows. Gloss agents and the tmux server Gloss starts no longer inherit the environment of an enclosing Claude Code session, so a Gloss opened from inside Claude keeps full transcripts for the agents it launches.
 
 Version 0.25.1 tidies the Saved sessions list. Sessions that are open tabs no longer appear in it, so the ten slots go to conversations you can actually reopen, and the list refreshes as soon as a tab closes or opens. A folder whose directory no longer exists (a deleted worktree) shows its saved sessions again, with Remove from history but no Reopen, instead of an error.
