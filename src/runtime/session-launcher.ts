@@ -203,7 +203,7 @@ export function createSessionLauncher(options: {
   sessions: Pick<SessionManager, 'register'>;
   /** Registered panels, to tell which launches own a native session through their panel. */
   panels(): readonly { id: string; target: Target }[];
-  /** The verified Claude executable. Launches need no channel setup: Gloss types into their tmux pane. */
+  /** The installed Claude executable. Launches need no channel capability: Gloss types into their tmux pane. */
   claudeExecutable(): Promise<string>;
   /** Finds the native Codex session a launch started: by process ancestry first, then by folder and creation time. */
   findCodex(launch: LaunchRecord, signal: AbortSignal): Promise<Target | undefined>;
